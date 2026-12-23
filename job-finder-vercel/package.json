@@ -1,0 +1,6 @@
+{
+  "name": "remote-senior-jobs",
+  "version": "1.0.0",
+  "private": true,
+  "engines": { "node": ">=20" }
+}

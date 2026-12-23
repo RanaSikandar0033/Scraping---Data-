@@ -1,0 +1,8 @@
+{
+  "name": "job-finder",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Daily senior software engineering jobs (US, MERN / Node / .NET / Python, no clearance) as a portal and CSV",
+  "scripts": { "start": "node server.js", "fetch": "node src/run.js" },
+  "engines": { "node": ">=18" }
+}
