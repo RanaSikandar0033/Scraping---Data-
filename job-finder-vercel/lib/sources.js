@@ -220,19 +220,91 @@ async function adzuna(cfg) {
   return jobs;
 }
 
-// ---------- Apify (LinkedIn; needs the APIFY_TOKEN environment variable) ----------
+// ---------- Workable (its public job search covers every company hiring through Workable) ----------
+async function workable(cfg) {
+  const { out, errors } = await pool(cfg.searchQueries, 3, async q => {
+    const jobs = [];
+    let token = '';
+    for (let page = 0; page < 3; page++) {
+      const d = await getJson('https://jobs.workable.com/api/v1/jobs?query=' + encodeURIComponent(q) + '&location=United%20States&workplace=remote' +
+        (token ? '&pageToken=' + encodeURIComponent(token) : ''));
+      for (const j of d.jobs || []) {
+        const loc = j.location || {};
+        const raw = {
+          id: 'workable:' + j.id, company: j.company && j.company.title, title: j.title, url: j.url,
+          location: 'Remote (' + [loc.city, loc.subregion, loc.countryName || 'United States'].filter(Boolean).join(', ') + ')',
+          source: 'Workable', postedAt: j.created, description: (j.description || '') + (j.requirementsSection || ''), salary: ''
+        };
+        if (raw.company && raw.title && raw.url && !preCheck(raw)) jobs.push(raw);
+      }
+      token = d.nextPageToken;
+      if (!token || (d.jobs || []).length < 20) break;
+    }
+    return jobs;
+  });
+  if (errors.length && !out.length) throw new Error(errors[0]);
+  const seen = new Set();
+  return { out: out.filter(j => !seen.has(j.id) && seen.add(j.id)), errors };
+}
+
+// ---------- Apify: LinkedIn, Indeed, Glassdoor (needs the APIFY_TOKEN environment variable) ----------
 // Nothing is stored here: the run list on your Apify account is the memory. Each call reads the
 // finished runs of the last 36 hours and starts a new batch when the newest run is older than
-// config.apify.everyHours. Runs cost Apify credits.
+// that source's everyHours in config.json. Runs cost Apify credits.
+const usd = (min, max) => money(min, max);
+const BOARDS = {
+  linkedin: {
+    label: 'LinkedIn',
+    input: (q, limit) => ({
+      keywords: q, location: 'United States', datePosted: 'r86400', limit,
+      urlParam: [{ key: 'f_WT', value: '2' }],           // LinkedIn's "Remote" filter
+      titleInclude: ['Senior', 'Sr', 'Staff', 'Principal', 'Lead'],
+      titleExclude: ['Manager', 'Director', 'Intern', 'Sales', 'Recruiter']
+    }),
+    job: j => j.url && ({
+      id: 'linkedin:' + j.id, company: j.companyName, title: j.title, url: j.url.split('?')[0],
+      location: 'Remote (' + (j.location || 'United States') + ')',
+      postedAt: j.postedDate || Date.now(), description: j.descriptionHtml || j.description, salary: j.salary || ''
+    })
+  },
+  indeed: {
+    label: 'Indeed',
+    input: (q, limit) => ({ country: 'us', title: q, location: 'remote', limit, datePosted: '1' }),
+    job: j => {
+      const loc = j.location || {}, pay = j.baseSalary || {}, d = j.description || {};
+      return j.url && j.key && !j.expired && ({
+        id: 'indeed:' + j.key, company: j.employer && j.employer.name, title: j.title, url: j.url,
+        location: 'Remote (' + [loc.city, loc.admin1Code, 'United States'].filter(Boolean).join(', ') + ')',
+        postedAt: j.datePublished || j.dateOnIndeed || Date.now(),
+        description: typeof d === 'string' ? d : d.html || d.text || '',
+        salary: pay.unitOfWork === 'YEAR' ? usd(pay.min, pay.max) : ''
+      });
+    }
+  },
+  glassdoor: {
+    label: 'Glassdoor',
+    input: (q, limit) => ({ keywords: q, location: 'United States', daysOld: 1, remoteWorkType: true, sortBy: 'date_desc', limit }),
+    job: j => {
+      const pay = j.pay || {}, place = (j.location && j.location.name) || '';
+      return j.url && j.id && ({
+        id: 'glassdoor:' + j.id, company: j.employer && j.employer.name, title: j.title, url: j.seoUrl || j.url,
+        location: 'Remote (' + [/remote/i.test(place) ? '' : place, 'United States'].filter(Boolean).join(', ') + ')',
+        postedAt: Date.now() - (Number(j.ageInDays) || 0) * 864e5,
+        description: j.description || '', salary: pay.period === 'ANNUAL' ? usd(pay.min, pay.max) : ''
+      });
+    }
+  }
+};
+
 // Two visits at the same moment must not both start a batch. Each writes its own ticket to a small
 // store on the Apify account, waits, and reads it back: only the visit whose ticket is still there
 // goes on. Any failure here means "do not start".
-async function claimStart(auth) {
+async function claimStart(auth, name) {
   const api = 'https://api.apify.com/v2/key-value-stores';
   const call = (url, opt = {}) => fetch(url, { ...opt, headers: { ...auth, ...(opt.headers || {}) }, signal: AbortSignal.timeout(15000) });
   const made = await call(api + '?name=job-finder-lock', { method: 'POST' });
   if (!made.ok) throw new Error('lock store HTTP ' + made.status);
-  const record = api + '/' + (await made.json()).data.id + '/records/start';
+  const record = api + '/' + (await made.json()).data.id + '/records/start-' + name;
   const read = async () => { const r = await call(record); return r.ok ? r.json().catch(() => null) : null; };
 
   const held = await read();
@@ -245,10 +317,12 @@ async function claimStart(auth) {
   return !!now && now.id === ticket.id;
 }
 
-async function apify(cfg) {
+
+async function apify(cfg, name = 'linkedin') {
   const token = process.env.APIFY_TOKEN;
   if (!token) return { out: [], errors: ['APIFY_TOKEN is not set in the Vercel project settings'] };
-  const a = cfg.apify, auth = { authorization: 'Bearer ' + token };
+  const board = BOARDS[name], a = cfg.apify[name], auth = { authorization: 'Bearer ' + token };
+  const limit = a.resultsPerQuery || cfg.apify.resultsPerQuery || 60;
   const jobs = [], errors = [];
 
   const list = await getJson('https://api.apify.com/v2/acts/' + a.actor + '/runs?desc=1&limit=30', auth);
@@ -261,13 +335,9 @@ async function apify(cfg) {
   await Promise.all(done.map(async r => {
     try {
       const items = await getJson('https://api.apify.com/v2/datasets/' + r.defaultDatasetId + '/items?clean=true&format=json', auth);
-      for (const j of items) {
-        if (!j.title || !j.url) continue;
-        jobs.push({
-          id: 'linkedin:' + j.id, company: j.companyName, title: j.title, url: j.url.split('?')[0],
-          location: 'Remote (' + (j.location || 'United States') + ')', source: 'LinkedIn',
-          postedAt: j.postedDate || Date.now(), description: j.descriptionHtml || j.description, salary: j.salary || ''
-        });
+      for (const item of items) {
+        const j = item && item.title && board.job(item);
+        if (j && j.company) jobs.push({ ...j, source: board.label });
       }
     } catch (e) { errors.push('dataset: ' + e.message); }
   }));
@@ -275,8 +345,8 @@ async function apify(cfg) {
   // 2. Start a new batch when the interval has passed and nothing is running.
   let mayStart = false;
   if (!active.length && Date.now() - newest >= a.everyHours * 36e5) {
-    try { mayStart = await claimStart(auth); if (!mayStart) errors.push('another visit is starting the LinkedIn runs'); }
-    catch (e) { errors.push('LinkedIn runs not started: ' + e.message); }
+    try { mayStart = await claimStart(auth, name); if (!mayStart) errors.push('another visit is starting the ' + board.label + ' runs'); }
+    catch (e) { errors.push(board.label + ' runs not started: ' + e.message); }
   }
   if (mayStart) {
     let started = 0;
@@ -284,25 +354,20 @@ async function apify(cfg) {
       try {
         const res = await fetch('https://api.apify.com/v2/acts/' + a.actor + '/runs', {
           method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, signal: AbortSignal.timeout(20000),
-          body: JSON.stringify({
-            keywords: q, location: 'United States', datePosted: 'r86400', limit: a.resultsPerQuery,
-            urlParam: [{ key: 'f_WT', value: '2' }],           // LinkedIn's "Remote" filter
-            titleInclude: ['Senior', 'Sr', 'Staff', 'Principal', 'Lead'],
-            titleExclude: ['Manager', 'Director', 'Intern', 'Sales', 'Recruiter']
-          })
+          body: JSON.stringify(board.input(q, limit))
         });
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(('HTTP ' + res.status + ' ' + ((body.error && body.error.message) || '')).trim());
         started++;
       } catch (e) { errors.push(q + ': ' + e.message); }
     }
-    if (started) errors.push('started ' + started + ' LinkedIn search run(s); results arrive in a few minutes');
+    if (started) errors.push('started ' + started + ' ' + board.label + ' search run(s); results arrive in a few minutes');
   } else if (active.length) {
-    errors.push(active.length + ' LinkedIn run(s) in progress');
+    errors.push(active.length + ' ' + board.label + ' run(s) in progress');
   }
   // The same posting can come back from several searches.
   const seen = new Set();
   return { out: jobs.filter(j => !seen.has(j.id) && seen.add(j.id)), errors };
 }
 
-module.exports = { apify, himalayas, himalayasFeed, weworkremotely, workingnomads, remotive, remoteok, jobicy, greenhouse, lever, ashby, jsearch, adzuna };
+module.exports = { apify, workable, himalayas, himalayasFeed, weworkremotely, workingnomads, remotive, remoteok, jobicy, greenhouse, lever, ashby, jsearch, adzuna };

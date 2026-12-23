@@ -353,13 +353,33 @@
     ]
   },
   "apify": {
-    "actor": "valig~linkedin-jobs-scraper",
-    "everyHours": 12,
     "resultsPerQuery": 60,
-    "queries": [
-      "senior software engineer",
-      "senior full stack developer",
-      "senior backend engineer python OR node OR .net"
-    ]
+    "linkedin": {
+      "actor": "valig~linkedin-jobs-scraper",
+      "everyHours": 12,
+      "queries": [
+        "senior software engineer",
+        "senior full stack developer",
+        "senior backend engineer python OR node OR .net"
+      ]
+    },
+    "indeed": {
+      "actor": "valig~indeed-jobs-scraper",
+      "everyHours": 12,
+      "queries": [
+        "senior software engineer",
+        "senior full stack developer",
+        "staff OR principal OR lead software engineer"
+      ]
+    },
+    "glassdoor": {
+      "actor": "valig~glassdoor-jobs-scraper",
+      "everyHours": 12,
+      "queries": [
+        "senior software engineer",
+        "senior full stack developer",
+        "lead software engineer"
+      ]
+    }
   }
 }

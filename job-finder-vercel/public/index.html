@@ -328,7 +328,7 @@ function render() {
   $('m-jobs').textContent = $('m-big').textContent = data.jobs.length;
   $('m-today').textContent = data.jobs.filter(j => hours(j) <= 24).length;
   $('m-co').textContent = uniq(data.jobs);
-  $('status').textContent = loading ? `Loading… ${GROUPS.length - loading} of ${GROUPS.length} source groups done` : `Checked ${new Date().toLocaleTimeString()}. The page refreshes itself every 10 minutes.` + db.note;
+  $('status').textContent = loading ? `Loading… ${GROUPS.length - loading} of ${GROUPS.length} source groups done` : `Checked ${new Date().toLocaleTimeString()}. The page refreshes itself every 5 minutes.` + db.note;
   $('refresh').disabled = loading > 0;
 }
 
@@ -351,7 +351,7 @@ $('rows').onclick = e => {
     .catch(err => { db.note = ' Not saved to the database (' + err.message + ').'; return syncMarks(); });
 };
 
-const GROUPS = ['himalayas', 'boards', 'ashby1', 'ashby2', 'greenhouse1', 'greenhouse2', 'greenhouse3', 'lever', 'feed', 'linkedin'];
+const GROUPS = ['himalayas', 'boards', 'ashby1', 'ashby2', 'greenhouse1', 'greenhouse2', 'greenhouse3', 'lever', 'workable', 'feed', 'linkedin', 'indeed', 'glassdoor'];
 const parts = {};
 let loading = 0;
 
@@ -406,7 +406,7 @@ $('csv').onclick = () => {
 };
 
 load();
-setInterval(load, 10 * 60 * 1000);
+setInterval(load, 5 * 60 * 1000);
 // Coming back to the tab picks up marks made in another browser.
 document.addEventListener('visibilitychange', () => { if (!document.hidden) syncMarks().then(merge); });
 </script>

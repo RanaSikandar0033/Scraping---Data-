@@ -25,7 +25,11 @@ const GROUPS = {
   ashby1: () => S.ashby(only('ashby', part(cfg.companies.ashby, 2, 0))),
   ashby2: () => S.ashby(only('ashby', part(cfg.companies.ashby, 2, 1))),
   lever: () => S.lever(cfg),
-  linkedin: () => S.apify(cfg)          // only does something when APIFY_TOKEN is set
+  workable: () => S.workable(cfg),
+  // These three only do something when APIFY_TOKEN is set.
+  linkedin: () => S.apify(cfg, 'linkedin'),
+  indeed: () => S.apify(cfg, 'indeed'),
+  glassdoor: () => S.apify(cfg, 'glassdoor')
 };
 
 module.exports = async (req, res) => {
