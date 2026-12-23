@@ -222,12 +222,12 @@ async function adzuna(cfg) {
 
 // ---------- Workable (its public job search covers every company hiring through Workable) ----------
 async function workable(cfg) {
-  // Workable limits how fast it may be asked: one search at a time, with a pause between pages.
-  const { out, errors } = await pool(cfg.searchQueries, 1, async q => {
+  // Workable allows only a few requests per minute: a short list of searches, one at a time, with pauses.
+  const { out, errors } = await pool(cfg.workableQueries || cfg.searchQueries.slice(0, 4), 1, async q => {
     const jobs = [];
     let token = '';
-    for (let page = 0; page < 3; page++) {
-      await sleep(400);
+    for (let page = 0; page < 2; page++) {
+      await sleep(1200);
       const d = await getJson('https://jobs.workable.com/api/v1/jobs?query=' + encodeURIComponent(q) + '&location=United%20States&workplace=remote' +
         (token ? '&pageToken=' + encodeURIComponent(token) : ''));
       for (const j of d.jobs || []) {

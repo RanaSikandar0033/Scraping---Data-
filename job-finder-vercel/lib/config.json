@@ -381,5 +381,12 @@
         "lead software engineer"
       ]
     }
-  }
+  },
+  "workableQueries": [
+    "senior software engineer",
+    "staff software engineer",
+    "lead software engineer",
+    "senior full stack developer",
+    "senior backend engineer"
+  ]
 }
