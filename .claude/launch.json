@@ -4,8 +4,19 @@
     {
       "name": "job-finder",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["--disable-warning=ExperimentalWarning", "job-finder/backend/server.js"],
+      "runtimeArgs": [
+        "--disable-warning=ExperimentalWarning",
+        "job-finder/backend/server.js"
+      ],
       "port": 4321
+    },
+    {
+      "name": "job-finder-vercel",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "job-finder-vercel/dev.js"
+      ],
+      "port": 4400
     }
   ]
 }

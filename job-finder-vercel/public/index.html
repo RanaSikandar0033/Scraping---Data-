@@ -174,11 +174,27 @@ const STACKS = ['MERN', 'Node', '.NET', 'Python', 'React', 'TypeScript'];
 const MINE = ['MERN', 'Node', '.NET', 'Python', 'React', 'MongoDB'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const store = k => new Set(JSON.parse(localStorage.getItem(k) || '[]'));
+// Saved / Applied live in this browser (localStorage). The whole job is kept, not just its id,
+// so a job stays in those tabs after the posting is gone from the sources or still loading.
+const jobKey = j => (j.company + '|' + j.title).toLowerCase();
+const readMarks = k => { try { return new Map(JSON.parse(localStorage.getItem(k) || '[]').map(j => [jobKey(j), j])); } catch { return new Map(); } };
+const writeMarks = (k, m) => { try { localStorage.setItem(k, JSON.stringify([...m.values()])); } catch { /* storage full or blocked */ } };
+const oldIds = k => { try { return new Set(JSON.parse(localStorage.getItem(k) || '[]')); } catch { return new Set(); } };
 const openCo = new Set();
 const co = j => j.company.toLowerCase().trim();
 let data = { jobs: [] }, picked = new Set(), shown = [], tab = 'all';
-let applied = store('applied'), saved = store('saved');
+const applied = readMarks('appliedJobs'), saved = readMarks('savedJobs');
+const isApplied = j => applied.has(jobKey(j)), isSaved = j => saved.has(jobKey(j));
+// Marks made by the earlier version of this page were stored as ids only; they are converted once the job is seen.
+function adoptOldMarks() {
+  for (const [oldKey, map, newKey] of [['applied', applied, 'appliedJobs'], ['saved', saved, 'savedJobs']]) {
+    const ids = oldIds(oldKey);
+    if (!ids.size) continue;
+    for (const j of data.jobs) if (ids.has(j.id)) { map.set(jobKey(j), j); ids.delete(j.id); }
+    writeMarks(newKey, map);
+    ids.size ? localStorage.setItem(oldKey, JSON.stringify([...ids])) : localStorage.removeItem(oldKey);
+  }
+}
 
 $('stack').innerHTML = STACKS.map(s => `<span class="chip" data-s="${s}">${s}</span>`).join('');
 $('stack').onclick = e => {
@@ -212,8 +228,12 @@ function match(j) {
 function render() {
   const q = $('q').value.toLowerCase(), lvl = $('level').value, src = $('source').value, role = $('role').value;
   const today = new Date().toISOString().slice(0, 10);
-  const inTab = j => tab === 'today' ? hours(j) <= 24 : tab === 'saved' ? saved.has(j.id) : tab === 'applied' ? applied.has(j.id) : !applied.has(j.id);
-  shown = data.jobs.filter(j => inTab(j) &&
+  const inTab = j => tab === 'today' ? hours(j) <= 24 : !isApplied(j);
+  // Saved / Applied come from what this browser stored, shown with the live posting when it is still listed.
+  const live = new Map(data.jobs.map(j => [jobKey(j), j]));
+  const marked = m => [...m.entries()].map(([k, j]) => live.get(k) || j).sort((a, b) => new Date(b.postedAt) - new Date(a.postedAt));
+  const pool = tab === 'saved' ? marked(saved) : tab === 'applied' ? marked(applied) : data.jobs.filter(inTab);
+  shown = pool.filter(j =>
     (!lvl || j.level === lvl) && (!src || j.source === src) && (!role || (j.role || 'Software') === role) &&
     (!picked.size || j.stack.some(s => picked.has(s))) &&
     (!q || (j.company + ' ' + j.title + ' ' + j.location + ' ' + j.stack.join(' ')).toLowerCase().includes(q)));
@@ -228,7 +248,7 @@ function render() {
   }
   shown = [...groups.values()].map(l => l[0]);
   $('rows').innerHTML = cards.slice(0, 400).map(({ j, more, k, sub }) => `
-    <div class="job ${applied.has(j.id) ? 'applied' : ''} ${sub ? 'sub' : ''}">
+    <div class="job ${isApplied(j) ? 'applied' : ''} ${sub ? 'sub' : ''}">
       <div class="logo">${esc(j.company.trim()[0].toUpperCase())}</div>
       <div>
         <div class="when"><span class="company">${esc(j.company)}</span><span>${ago(j)}</span>${hours(j) <= 24 ? '<span class="new">NEW</span>' : ''}<span>via ${esc(j.source)}</span></div>
@@ -247,19 +267,18 @@ function render() {
         <div class="fit">Match <b>${match(j)}%</b></div>
         <a href="${esc(j.url)}" target="_blank" rel="noopener">Open posting</a>
         <div class="row2">
-          <button data-save="${esc(j.id)}" class="${saved.has(j.id) ? 'on' : ''}">${saved.has(j.id) ? 'Saved' : 'Save'}</button>
-          <button data-apply="${esc(j.id)}" class="${applied.has(j.id) ? 'on' : ''}">${applied.has(j.id) ? 'Applied' : 'Applied?'}</button>
+          <button data-save="${esc(jobKey(j))}" class="${isSaved(j) ? 'on' : ''}">${isSaved(j) ? 'Saved' : 'Save'}</button>
+          <button data-apply="${esc(jobKey(j))}" class="${isApplied(j) ? 'on' : ''}">${isApplied(j) ? 'Applied' : 'Applied?'}</button>
         </div>
       </div>
     </div>`).join('');
   $('empty').hidden = shown.length > 0;
 
-  const ids = new Set(data.jobs.map(j => j.id));
   const uniq = l => new Set(l.map(co)).size;
-  $('n-all').textContent = uniq(data.jobs.filter(j => !applied.has(j.id)));
+  $('n-all').textContent = uniq(data.jobs.filter(j => !isApplied(j)));
   $('n-today').textContent = uniq(data.jobs.filter(j => hours(j) <= 24));
-  $('n-saved').textContent = [...saved].filter(i => ids.has(i)).length;
-  $('n-applied').textContent = [...applied].filter(i => ids.has(i)).length;
+  $('n-saved').textContent = saved.size;
+  $('n-applied').textContent = applied.size;
   $('m-jobs').textContent = $('m-big').textContent = data.jobs.length;
   $('m-today').textContent = data.jobs.filter(j => hours(j) <= 24).length;
   $('m-co').textContent = uniq(data.jobs);
@@ -272,9 +291,14 @@ $('rows').onclick = e => {
   if (c) { openCo.has(c) ? openCo.delete(c) : openCo.add(c); return render(); }
   const s = e.target.dataset.save, a = e.target.dataset.apply;
   if (!s && !a) return;
-  const set = s ? saved : applied, id = s || a;
-  set.has(id) ? set.delete(id) : set.add(id);
-  localStorage.setItem(s ? 'saved' : 'applied', JSON.stringify([...set]));
+  const map = s ? saved : applied, key = s || a;
+  if (map.has(key)) map.delete(key);
+  else {
+    const job = data.jobs.find(j => jobKey(j) === key) || saved.get(key) || applied.get(key);
+    if (!job) return;
+    map.set(key, job);
+  }
+  writeMarks(s ? 'savedJobs' : 'appliedJobs', map);
   render();
 };
 
@@ -291,6 +315,7 @@ function merge() {
   }
   jobs.sort((a, b) => new Date(b.postedAt) - new Date(a.postedAt));
   data = { jobs };
+  adoptOldMarks();
   const cur = $('source').value;
   const names = [...new Set(jobs.map(j => j.source))].sort();
   $('source').innerHTML = '<option value="">All sources</option>' + names.map(n => `<option>${esc(n)}</option>`).join('');
