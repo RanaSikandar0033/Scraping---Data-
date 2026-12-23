@@ -1,0 +1,15 @@
+{
+  "name": "job-finder-backend",
+  "version": "2.0.0",
+  "private": true,
+  "description": "REST API, job sources and scheduler for the job finder",
+  "main": "server.js",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "refresh": "node --disable-warning=ExperimentalWarning src/run.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}

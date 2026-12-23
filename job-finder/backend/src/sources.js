@@ -227,7 +227,7 @@ async function adzuna(cfg) {
 
 const fsx = require('fs');
 const pathx = require('path');
-const APIFY_STATE = pathx.join(__dirname, '..', 'data', 'apify-state.json');
+const APIFY_STATE = pathx.join(__dirname, '..', '..', 'database', 'apify-state.json');
 const readState = () => { try { return JSON.parse(fsx.readFileSync(APIFY_STATE, 'utf8')); } catch { return { lastStart: 0, pending: [] }; } };
 const writeState = s => { fsx.mkdirSync(pathx.dirname(APIFY_STATE), { recursive: true }); fsx.writeFileSync(APIFY_STATE, JSON.stringify(s)); };
 

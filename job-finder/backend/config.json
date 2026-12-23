@@ -17,12 +17,6 @@
   },
   "maxAgeDays": 21,
   "maxYearsRequired": 8,
-  "apiKeys": {
-    "apifyToken": "",
-    "jsearchRapidApiKey": "",
-    "adzunaAppId": "",
-    "adzunaAppKey": ""
-  },
   "searchQueries": [
     "senior software engineer",
     "staff software engineer",

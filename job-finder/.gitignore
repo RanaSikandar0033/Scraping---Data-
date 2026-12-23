@@ -1,5 +1,9 @@
+node_modules/
+dist/
 data/
 output/
-node_modules/
+database/*.db
+database/*.db-*
+database/apify-state.json
 .vercel/
 *.log

@@ -1,8 +1,15 @@
 {
   "name": "job-finder",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Daily senior software engineering jobs (US, MERN / Node / .NET / Python, no clearance) as a portal and CSV",
-  "scripts": { "start": "node server.js", "fetch": "node src/run.js" },
-  "engines": { "node": ">=18" }
+  "description": "Remote US senior software jobs: React frontend, Express backend, SQLite database",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "setup": "npm install --prefix backend && npm install --prefix frontend && npm run build",
+    "build": "npm run build --prefix frontend",
+    "start": "npm start --prefix backend",
+    "dev:backend": "npm start --prefix backend",
+    "dev:frontend": "npm run dev --prefix frontend",
+    "refresh": "npm run refresh --prefix backend"
+  }
 }
