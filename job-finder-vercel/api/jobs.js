@@ -39,11 +39,12 @@ module.exports = async (req, res) => {
     const r = await GROUPS[g]();
     const raw = Array.isArray(r) ? r : r.out;
     const jobs = [];
-    for (const j of raw) { const e = F.evaluate(j, cfg); if (e.ok) jobs.push(e.job); }
+    const rejected = {};                      // why postings were left out, e.g. { stack: 12, old: 3 }
+    for (const j of raw) { const e = F.evaluate(j, cfg); if (e.ok) jobs.push(e.job); else rejected[e.why] = (rejected[e.why] || 0) + 1; }
     const errors = (r && r.errors) || [];
     // A group that failed outright is not kept by the CDN, so the next visit retries it.
     res.setHeader('Cache-Control', !raw.length && errors.length ? 'no-store' : 'public, s-maxage=300, stale-while-revalidate=3600');
-    res.json({ group: g, at: Date.now(), fetched: r.scanned || raw.length, jobs, errors: ((r && r.errors) || []).slice(0, 5) });
+    res.json({ group: g, at: Date.now(), fetched: r.scanned || raw.length, jobs, rejected, errors: ((r && r.errors) || []).slice(0, 5) });
   } catch (e) {
     res.setHeader('Cache-Control', 'no-store');
     res.statusCode = 502;

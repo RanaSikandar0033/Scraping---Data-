@@ -222,10 +222,12 @@ async function adzuna(cfg) {
 
 // ---------- Workable (its public job search covers every company hiring through Workable) ----------
 async function workable(cfg) {
-  const { out, errors } = await pool(cfg.searchQueries, 3, async q => {
+  // Workable limits how fast it may be asked: one search at a time, with a pause between pages.
+  const { out, errors } = await pool(cfg.searchQueries, 1, async q => {
     const jobs = [];
     let token = '';
     for (let page = 0; page < 3; page++) {
+      await sleep(400);
       const d = await getJson('https://jobs.workable.com/api/v1/jobs?query=' + encodeURIComponent(q) + '&location=United%20States&workplace=remote' +
         (token ? '&pageToken=' + encodeURIComponent(token) : ''));
       for (const j of d.jobs || []) {
@@ -283,7 +285,7 @@ const BOARDS = {
   },
   glassdoor: {
     label: 'Glassdoor',
-    input: (q, limit) => ({ keywords: q, location: 'United States', daysOld: 1, remoteWorkType: true, sortBy: 'date_desc', limit }),
+    input: (q, limit) => ({ keywords: q, location: 'United States', daysOld: 3, remoteWorkType: true, sortBy: 'date_desc', limit }),
     job: j => {
       const pay = j.pay || {}, place = (j.location && j.location.name) || '';
       return j.url && j.id && ({
