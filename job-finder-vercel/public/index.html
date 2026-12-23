@@ -185,6 +185,52 @@ const co = j => j.company.toLowerCase().trim();
 let data = { jobs: [] }, picked = new Set(), shown = [], tab = 'all';
 const applied = readMarks('appliedJobs'), saved = readMarks('savedJobs');
 const isApplied = j => applied.has(jobKey(j)), isSaved = j => saved.has(jobKey(j));
+// When the site has a database (/api/marks), it is the one list for every browser; this browser keeps a copy.
+const db = { on: false, note: '' };
+const MARKS = [['saved', saved, 'savedJobs'], ['applied', applied, 'appliedJobs']];
+async function sendMark(list, key, job) {
+  const send = () => fetch('/api/marks', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-marks-pin': localStorage.getItem('marksPin') || '' },
+    body: JSON.stringify({ list, key, job })
+  });
+  let r = await send();
+  if (r.status === 401) {
+    const code = prompt('Enter the code for changing Saved / Applied on this site:');
+    if (code === null) throw new Error('code needed');
+    localStorage.setItem('marksPin', code.trim());
+    r = await send();
+    if (r.status === 401) { localStorage.removeItem('marksPin'); throw new Error('wrong code'); }
+  }
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+}
+let syncing = null;
+function syncMarks() {
+  return syncing || (syncing = (async () => {
+    try {
+      const d = await (await fetch('/api/marks')).json();
+      if (d.error) throw new Error(d.error);
+      db.on = !!d.enabled;
+      if (!db.on) return;
+      // First visit of this browser after the database was added: send what it had marked so far.
+      if (!localStorage.getItem('marksUploaded')) {
+        for (const [list, map] of MARKS) {
+          const have = new Set(d[list].map(jobKey));
+          for (const [k, j] of map) if (!have.has(k)) { await sendMark(list, k, j); d[list].push(j); }
+        }
+        localStorage.setItem('marksUploaded', '1');
+      }
+      for (const [list, map, key] of MARKS) {
+        map.clear();
+        for (const j of d[list]) map.set(jobKey(j), j);
+        writeMarks(key, map);
+      }
+      db.note = '';
+    } catch (e) {
+      db.note = ' Saved / Applied could not be read from the database (' + e.message + ').';
+    } finally { syncing = null; render(); }
+  })());
+}
+
 // Marks made by the earlier version of this page were stored as ids only; they are converted once the job is seen.
 function adoptOldMarks() {
   for (const [oldKey, map, newKey] of [['applied', applied, 'appliedJobs'], ['saved', saved, 'savedJobs']]) {
@@ -282,7 +328,7 @@ function render() {
   $('m-jobs').textContent = $('m-big').textContent = data.jobs.length;
   $('m-today').textContent = data.jobs.filter(j => hours(j) <= 24).length;
   $('m-co').textContent = uniq(data.jobs);
-  $('status').textContent = loading ? `Loading… ${GROUPS.length - loading} of ${GROUPS.length} source groups done` : `Checked ${new Date().toLocaleTimeString()}. Sources are re-read every 5 minutes.`;
+  $('status').textContent = loading ? `Loading… ${GROUPS.length - loading} of ${GROUPS.length} source groups done` : `Checked ${new Date().toLocaleTimeString()}. The page refreshes itself every 10 minutes.` + db.note;
   $('refresh').disabled = loading > 0;
 }
 
@@ -300,6 +346,9 @@ $('rows').onclick = e => {
   }
   writeMarks(s ? 'savedJobs' : 'appliedJobs', map);
   render();
+  if (db.on) sendMark(s ? 'saved' : 'applied', key, map.get(key) || null)
+    .then(() => { db.note = ''; render(); })
+    .catch(err => { db.note = ' Not saved to the database (' + err.message + ').'; return syncMarks(); });
 };
 
 const GROUPS = ['himalayas', 'boards', 'ashby1', 'ashby2', 'greenhouse1', 'greenhouse2', 'greenhouse3', 'lever', 'feed', 'linkedin'];
@@ -321,12 +370,14 @@ function merge() {
   $('source').innerHTML = '<option value="">All sources</option>' + names.map(n => `<option>${esc(n)}</option>`).join('');
   $('source').value = cur;
   $('sources').innerHTML = '<tr><th>Group</th><th>Checked</th><th>Fetched</th><th>Matched</th><th>Note</th></tr>' +
-    GROUPS.map(g => { const p = parts[g]; return `<tr><td>${g}</td><td>${p ? new Date(p.at).toLocaleTimeString() : 'loading'}</td><td>${p ? p.fetched ?? '' : ''}</td><td>${p ? p.jobs.length : ''}</td><td>${esc(p ? (p.errors || []).join('; ') : '')}</td></tr>`; }).join('');
+    GROUPS.map(g => { const p = parts[g]; return `<tr><td>${g}</td><td>${p ? new Date(p.at).toLocaleTimeString() : 'loading'}</td><td>${p ? p.fetched ?? '' : ''}</td><td>${p ? p.jobs.length : ''}</td><td>${esc(p ? (p.errors || []).join('; ') : '')}</td></tr>`; }).join('') +
+    `<tr><td>saved / applied</td><td></td><td></td><td></td><td>${db.on ? 'kept in the site database, same in every browser' : 'kept in this browser only'}</td></tr>`;
   render();
 }
 
 async function load() {
   if (loading) return;
+  syncMarks().then(merge);
   loading = GROUPS.length;
   merge();
   await Promise.all(GROUPS.map(async g => {
@@ -355,7 +406,9 @@ $('csv').onclick = () => {
 };
 
 load();
-setInterval(load, 5 * 60 * 1000);
+setInterval(load, 10 * 60 * 1000);
+// Coming back to the tab picks up marks made in another browser.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncMarks().then(merge); });
 </script>
 </body>
 </html>
