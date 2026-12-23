@@ -24,7 +24,8 @@ const GROUPS = {
   greenhouse3: () => S.greenhouse(only('greenhouse', part(cfg.companies.greenhouse, 3, 2))),
   ashby1: () => S.ashby(only('ashby', part(cfg.companies.ashby, 2, 0))),
   ashby2: () => S.ashby(only('ashby', part(cfg.companies.ashby, 2, 1))),
-  lever: () => S.lever(cfg)
+  lever: () => S.lever(cfg),
+  linkedin: () => S.apify(cfg)          // only does something when APIFY_TOKEN is set
 };
 
 module.exports = async (req, res) => {

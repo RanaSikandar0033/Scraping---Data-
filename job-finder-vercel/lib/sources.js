@@ -220,35 +220,26 @@ async function adzuna(cfg) {
   return jobs;
 }
 
-// ---------- Apify (needs your own Apify API token) ----------
-// Starts a LinkedIn jobs scraper run on your Apify account a few times a day and collects the
-// results on a later minute-check, so a slow run never holds up the other sources.
-// Runs cost Apify credits; state is kept in data/apify-state.json so a restart does not start extra runs.
-
-const fsx = require('fs');
-const pathx = require('path');
-const APIFY_STATE = pathx.join(__dirname, '..', 'data', 'apify-state.json');
-const readState = () => { try { return JSON.parse(fsx.readFileSync(APIFY_STATE, 'utf8')); } catch { return { lastStart: 0, pending: [] }; } };
-const writeState = s => { fsx.mkdirSync(pathx.dirname(APIFY_STATE), { recursive: true }); fsx.writeFileSync(APIFY_STATE, JSON.stringify(s)); };
-
+// ---------- Apify (LinkedIn; needs the APIFY_TOKEN environment variable) ----------
+// Nothing is stored here: the run list on your Apify account is the memory. Each call reads the
+// finished runs of the last 36 hours and starts a new batch when the newest run is older than
+// config.apify.everyHours. Runs cost Apify credits.
 async function apify(cfg) {
-  const token = cfg.apiKeys.apifyToken;
-  if (!token) return null;
+  const token = process.env.APIFY_TOKEN;
+  if (!token) return { out: [], errors: ['APIFY_TOKEN is not set in the Vercel project settings'] };
   const a = cfg.apify, auth = { authorization: 'Bearer ' + token };
-  const state = readState();
   const jobs = [], errors = [];
 
-  // 1. Collect runs started earlier.
-  const still = [];
-  for (const run of state.pending) {
+  const list = await getJson('https://api.apify.com/v2/acts/' + a.actor + '/runs?desc=1&limit=30', auth);
+  const runs = ((list.data && list.data.items) || []).map(r => ({ ...r, t: new Date(r.startedAt).getTime() }));
+  const active = runs.filter(r => (r.status === 'READY' || r.status === 'RUNNING') && Date.now() - r.t < 30 * 60000);
+  const newest = runs.length ? runs[0].t : 0;
+
+  // 1. Collect finished runs.
+  const done = runs.filter(r => r.status === 'SUCCEEDED' && Date.now() - r.t < 36 * 36e5).slice(0, a.queries.length * 3);
+  await Promise.all(done.map(async r => {
     try {
-      const r = (await getJson('https://api.apify.com/v2/actor-runs/' + run.id, auth)).data;
-      if (r.status === 'READY' || r.status === 'RUNNING') {
-        if (Date.now() - run.started < 30 * 60000) still.push(run); else errors.push(run.q + ': still running after 30 min, dropped');
-        continue;
-      }
-      if (r.status !== 'SUCCEEDED') errors.push(run.q + ': run ' + r.status);
-      const items = await getJson(`https://api.apify.com/v2/datasets/${r.defaultDatasetId}/items?clean=true&format=json`, auth);
+      const items = await getJson('https://api.apify.com/v2/datasets/' + r.defaultDatasetId + '/items?clean=true&format=json', auth);
       for (const j of items) {
         if (!j.title || !j.url) continue;
         jobs.push({
@@ -257,18 +248,16 @@ async function apify(cfg) {
           postedAt: j.postedDate || Date.now(), description: j.descriptionHtml || j.description, salary: j.salary || ''
         });
       }
-    } catch (e) { still.push(run); errors.push(run.q + ': ' + e.message); }
-  }
-  state.pending = still;
+    } catch (e) { errors.push('dataset: ' + e.message); }
+  }));
 
-  // 2. Start new runs when the interval has passed.
-  let note = '';
-  if (!state.pending.length && Date.now() - state.lastStart >= a.everyHours * 36e5) {
-    state.lastStart = Date.now();
+  // 2. Start a new batch when the interval has passed and nothing is running.
+  if (!active.length && Date.now() - newest >= a.everyHours * 36e5) {
+    let started = 0;
     for (const q of a.queries) {
       try {
-        const res = await fetch(`https://api.apify.com/v2/acts/${a.actor}/runs`, {
-          method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, signal: AbortSignal.timeout(30000),
+        const res = await fetch('https://api.apify.com/v2/acts/' + a.actor + '/runs', {
+          method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, signal: AbortSignal.timeout(20000),
           body: JSON.stringify({
             keywords: q, location: 'United States', datePosted: 'r86400', limit: a.resultsPerQuery,
             urlParam: [{ key: 'f_WT', value: '2' }],           // LinkedIn's "Remote" filter
@@ -277,19 +266,17 @@ async function apify(cfg) {
           })
         });
         const body = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(`HTTP ${res.status} ${(body.error && body.error.message) || ''}`.trim());
-        state.pending.push({ id: body.data.id, q, started: Date.now() });
+        if (!res.ok) throw new Error(('HTTP ' + res.status + ' ' + ((body.error && body.error.message) || '')).trim());
+        started++;
       } catch (e) { errors.push(q + ': ' + e.message); }
     }
-    if (state.pending.length) note = `started ${state.pending.length} LinkedIn search run(s); results arrive in a few minutes`;
-    else { note = 'could not start a LinkedIn search; trying again in 10 minutes'; state.lastStart = Date.now() - a.everyHours * 36e5 + 10 * 60000; }
-  } else if (state.pending.length) {
-    note = state.pending.length + ' LinkedIn run(s) in progress';
-  } else {
-    note = 'next LinkedIn search ' + new Date(state.lastStart + a.everyHours * 36e5).toLocaleTimeString();
+    if (started) errors.push('started ' + started + ' LinkedIn search run(s); results arrive in a few minutes');
+  } else if (active.length) {
+    errors.push(active.length + ' LinkedIn run(s) in progress');
   }
-  writeState(state);
-  return { out: jobs, errors, note };
+  // The same posting can come back from several searches.
+  const seen = new Set();
+  return { out: jobs.filter(j => !seen.has(j.id) && seen.add(j.id)), errors };
 }
 
-module.exports = { apify,  himalayas, himalayasFeed, weworkremotely, workingnomads, remotive, remoteok, jobicy, greenhouse, lever, ashby, jsearch, adzuna };
+module.exports = { apify, himalayas, himalayasFeed, weworkremotely, workingnomads, remotive, remoteok, jobicy, greenhouse, lever, ashby, jsearch, adzuna };
