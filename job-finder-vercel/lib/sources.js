@@ -224,6 +224,27 @@ async function adzuna(cfg) {
 // Nothing is stored here: the run list on your Apify account is the memory. Each call reads the
 // finished runs of the last 36 hours and starts a new batch when the newest run is older than
 // config.apify.everyHours. Runs cost Apify credits.
+// Two visits at the same moment must not both start a batch. Each writes its own ticket to a small
+// store on the Apify account, waits, and reads it back: only the visit whose ticket is still there
+// goes on. Any failure here means "do not start".
+async function claimStart(auth) {
+  const api = 'https://api.apify.com/v2/key-value-stores';
+  const call = (url, opt = {}) => fetch(url, { ...opt, headers: { ...auth, ...(opt.headers || {}) }, signal: AbortSignal.timeout(15000) });
+  const made = await call(api + '?name=job-finder-lock', { method: 'POST' });
+  if (!made.ok) throw new Error('lock store HTTP ' + made.status);
+  const record = api + '/' + (await made.json()).data.id + '/records/start';
+  const read = async () => { const r = await call(record); return r.ok ? r.json().catch(() => null) : null; };
+
+  const held = await read();
+  if (held && Date.now() - held.at < 10 * 60000) return false;        // another visit started a batch minutes ago
+  const ticket = { id: Math.random().toString(36).slice(2) + Date.now().toString(36), at: Date.now() };
+  const put = await call(record, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ticket) });
+  if (!put.ok) throw new Error('lock write HTTP ' + put.status);
+  await sleep(3000);
+  const now = await read();
+  return !!now && now.id === ticket.id;
+}
+
 async function apify(cfg) {
   const token = process.env.APIFY_TOKEN;
   if (!token) return { out: [], errors: ['APIFY_TOKEN is not set in the Vercel project settings'] };
@@ -252,7 +273,12 @@ async function apify(cfg) {
   }));
 
   // 2. Start a new batch when the interval has passed and nothing is running.
+  let mayStart = false;
   if (!active.length && Date.now() - newest >= a.everyHours * 36e5) {
+    try { mayStart = await claimStart(auth); if (!mayStart) errors.push('another visit is starting the LinkedIn runs'); }
+    catch (e) { errors.push('LinkedIn runs not started: ' + e.message); }
+  }
+  if (mayStart) {
     let started = 0;
     for (const q of a.queries) {
       try {
